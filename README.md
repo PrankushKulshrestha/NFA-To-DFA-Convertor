@@ -100,23 +100,25 @@ The **dead state (∅)** is created when a transition leads to an empty set of N
 
 ## Project Structure
 
-Everything lives in a single file:
-
 ```
-nfa-dfa-visualizer.html
+nfa-dfa-visualizer/
+├── src/
+│   ├── components/
+│   │   ├── App.js
+│   │   ├── Graph.js
+│   │   ├── GraphsTab.js
+│   │   ├── ResultPanel.js
+│   │   ├── StepsTab.js
+│   │   ├── TablesTab.js
+│   │   └── ui.js
+│   │
+│   └── js/
+│       ├── automata.js
+│       └── presets.js
 │
-├── <head>          Font imports, Tailwind config, React/Babel CDN scripts
 │
-└── <script>        All application code (Babel-compiled JSX)
-    │
-    ├── epsilonClosure()    ε-closure computation
-    ├── move()              NFA move function
-    ├── nfaToDfa()          Subset construction algorithm
-    ├── Graph               SVG graph renderer component
-    ├── PRESETS             Four built-in NFA examples
-    ├── App                 Main React component (state, UI, tabs)
-    ├── InputField          Reusable labelled form field
-    └── GraphBox            Reusable graph panel wrapper
+├── index.html
+└── README.md
 ```
 
 ---
@@ -135,4 +137,4 @@ nfa-dfa-visualizer.html
 
 ## Browser Support
 
-Works in any modern browser with ES6+ support: Chrome, Firefox, Safari, Edge. No installation, no server, no build tools required.
+Works in any modern browser with ES6+ support. No installation, no server, no build tools required.
