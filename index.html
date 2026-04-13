@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NFA → DFA Visualizer</title>
+
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@600;700;800&family=Roboto:wght@400;500&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            heading: ['"DM Sans"', 'sans-serif'],
+            body:    ['Roboto', 'sans-serif'],
+            mono:    ['"Roboto Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- React + Babel (dev build for JSX in-browser) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+  <style>
+    body { font-family: 'Roboto', sans-serif; }
+    h1, h2, h3, h4 { font-family: 'DM Sans', sans-serif; }
+    html { scroll-behavior: smooth; }
+  </style>
+</head>
+
+<body class="bg-gray-50 text-gray-800 dark:bg-gray-950 dark:text-gray-100 transition-colors duration-300 min-h-screen">
+<div id="root"></div>
+
+<!-- All scripts are flat (same directory as index.html) -->
+
+<script type="text/babel">
+// ═══ automata.js ═══
+
+// ─── AUTOMATA ALGORITHMS ─────────────────────────────────────────────────────
+
+/**
+ * Compute the ε-closure of a set of states.
+ * Returns all states reachable via zero or more ε-transitions.
+ */
+function epsilonClosure(states, transMap) {
+  const closure = new Set(states);
+  const stack = [...states];
+  while (stack.length) {
+    const s = stack.pop();
+    (transMap[`${s},ε`] || []).forEach(t => {
+      if (!closure.has(t)) { closure.add(t); stack.push(t); }
+    });
+  }
+  return [...closure].sort();
+}
+
+/**
+ * Compute the set of states reachable from `states` via a single `symbol` transition.
+ */
+function move(states, symbol, transMap) {
+  const result = new Set();
+  states.forEach(s => (transMap[`${s},${symbol}`] || []).forEach(t => result.add(t)));
+  return [...result];
+}
+
+/**
+ * Convert an NFA to a DFA using the Subset Construction algorithm.
+ * Returns the DFA definition plus per-step data for visualisation.
+ */
+function nfaToDfa(nfa) {
+  const { alphabet, transitions, startState, acceptStates } = nfa;
+
+  // Build a lookup map: "from,symbol" → [to, ...]
+  const transMap = {};
+  transitions.forEach(([from, sym, to]) => {
+    const key = `${from},${sym}`;
+    if (!transMap[key]) transMap[key] = [];
+    transMap[key].push(to);
+  });
+
+  const startSubset = epsilonClosure([startState], transMap);
+  const startLabel  = `{${startSubset.join(',')}}`;
+
+  const dfaStates      = new Map([[startLabel, startSubset]]);
+  const dfaTransitions = [];
+  const steps          = [];
+  const queue          = [startLabel];
+
+  while (queue.length) {
+    const currentLabel  = queue.shift();
+    const currentSubset = dfaStates.get(currentLabel);
+    const stepTrans     = [];
+
+    alphabet.forEach(sym => {
+      const moved   = move(currentSubset, sym, transMap);
+      const closure = epsilonClosure(moved, transMap);
+      const toLabel = closure.length ? `{${closure.join(',')}}` : '∅';
+
+      if (closure.length && !dfaStates.has(toLabel)) {
+        dfaStates.set(toLabel, closure);
+        queue.push(toLabel);
+      }
+
+      dfaTransitions.push({ from: currentLabel, symbol: sym, to: toLabel });
+      stepTrans.push({ symbol: sym, moved, closure, to: toLabel });
+    });
+
+    steps.push({ label: currentLabel, subset: currentSubset, transitions: stepTrans });
+  }
+
+  // A DFA state accepts if any NFA state in its subset is an accept state
+  const dfaAcceptStates = [...dfaStates.keys()].filter(label =>
+    dfaStates.get(label).some(s => acceptStates.includes(s))
+  );
+
+  return {
+    dfaStates: [...dfaStates.keys()],
+    dfaTransitions,
+    dfaStartState: startLabel,
+    dfaAcceptStates,
+    steps,
+    transMap,
+  };
+}
+
+
+
+
+// ═══ presets.js ═══
+
+// ─── PRESET EXAMPLES ─────────────────────────────────────────────────────────
+
+const PRESETS = [
+  {
+    name: "Ends with 'ab'",
+    states: "q0,q1,q2", alphabet: "a,b",
+    start: "q0", accept: "q2",
+    transitions: "q0,a,q0\nq0,b,q0\nq0,a,q1\nq1,b,q2",
+  },
+  {
+    name: "Contains '01'",
+    states: "q0,q1,q2", alphabet: "0,1",
+    start: "q0", accept: "q2",
+    transitions: "q0,0,q0\nq0,1,q0\nq0,0,q1\nq1,1,q2",
+  },
+  {
+    name: "ε-transitions demo",
+    states: "q0,q1,q2,q3", alphabet: "a,b",
+    start: "q0", accept: "q3",
+    transitions: "q0,ε,q1\nq0,a,q2\nq1,b,q3\nq2,ε,q3",
+  },
+  {
+    name: "Contains '11'",
+    states: "q0,q1,q2", alphabet: "0,1",
+    start: "q0", accept: "q2",
+    transitions: "q0,0,q0\nq0,1,q1\nq1,0,q0\nq1,1,q2\nq2,0,q2\nq2,1,q2",
+  },
+];
+
+
+
+
+// ═══ ui.js ═══
+
+// ─── SHARED UI COMPONENTS ────────────────────────────────────────────────────
+
+/**
+ * Labelled form field wrapper.
+ * Clones its single child and injects consistent input styling.
+ */
+function InputField({ label, hint, children }) {
+  const child    = React.Children.only(children);
+  const enhanced = React.cloneElement(child, {
+    className: `w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700
+      bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-100 font-mono text-sm
+      placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-400
+      focus:border-transparent transition-colors ${child.props.className || ''}`,
+  });
+  return (
+    <div>
+      <label className="block font-heading text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1.5">
+        {label}
+      </label>
+      {enhanced}
+      {hint && <p className="font-body text-xs text-gray-400 mt-1">{hint}</p>}
+    </div>
+  );
+}
+
+/**
+ * Titled card that wraps a graph canvas.
+ */
+function GraphBox({ title, color, children }) {
+  return (
+    <div className="rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div className="px-3 py-2 border-b border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800">
+        <h4 className="font-heading text-xs font-bold uppercase tracking-wide" style={{ color }}>
+          {title}
+        </h4>
+      </div>
+      <div className="bg-gray-50 dark:bg-gray-800/40 p-2">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+
+
+
+// ═══ Graph.js ═══
+
+// ─── GRAPH (SVG) ─────────────────────────────────────────────────────────────
+
+/**
+ * Renders an automaton as an SVG graph with circular node layout,
+ * curved/self-loop edges, and annotated arrow markers.
+ */
+function Graph({ states, transitions, startState, acceptStates, color }) {
+  if (!states || states.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-40 text-sm font-body text-gray-400">
+        Nothing to show yet
+      </div>
+    );
+  }
+
+  // FIX: detect dark mode to adjust SVG fill colors (SVG doesn't support Tailwind dark: classes)
+  const isDark = document.documentElement.classList.contains('dark');
+  const nodeFill   = isDark ? '#1f2937' : '#ffffff';  // gray-800 in dark, white in light
+  const nodeText   = isDark ? '#f3f4f6' : '#374151';  // gray-100 in dark, gray-700 in light
+  const acceptRing = isDark ? '#f3f4f6' : '#111827';  // light ring in dark, dark ring in light
+
+  const W = 660, H = 340, R = 26;
+
+  // Lay nodes out in a circle
+  const nodes = {};
+  states.forEach((s, i) => {
+    const angle = (2 * Math.PI * i / states.length) - Math.PI / 2;
+    nodes[s] = {
+      x: states.length === 1 ? W / 2 : W / 2 + 150 * Math.cos(angle),
+      y: states.length === 1 ? H / 2 : H / 2 + 130 * Math.sin(angle),
+    };
+  });
+
+  // Group parallel edges by from→to pair so labels stack neatly
+  const edgeMap = {};
+  transitions.forEach(({ from, symbol, to }) => {
+    const key = `${from}→${to}`;
+    if (!edgeMap[key]) edgeMap[key] = { from, to, symbols: [] };
+    edgeMap[key].symbols.push(symbol);
+  });
+  const edges   = Object.values(edgeMap);
+  const pairSet = new Set(edges.map(e => `${e.from}→${e.to}`));
+
+  /** Returns an SVG path string for an edge. */
+  function makePath(fx, fy, tx, ty, isSelf, isCurved) {
+    if (isSelf)
+      return `M ${fx - R} ${fy} C ${fx - R - 35} ${fy - 65}, ${fx + R + 35} ${fy - 65}, ${fx + R} ${fy}`;
+    const dx = tx - fx, dy = ty - fy, d = Math.sqrt(dx * dx + dy * dy);
+    const ux = dx / d, uy = dy / d;
+    const sx = fx + ux * R, sy = fy + uy * R;
+    const ex = tx - ux * R, ey = ty - uy * R;
+    if (isCurved) {
+      const mx = (sx + ex) / 2, my = (sy + ey) / 2;
+      return `M ${sx} ${sy} Q ${mx - uy * 40} ${my + ux * 40} ${ex} ${ey}`;
+    }
+    return `M ${sx} ${sy} L ${ex} ${ey}`;
+  }
+
+  /** Returns {x, y} for positioning the edge label. */
+  function labelPos(fx, fy, tx, ty, isSelf, isCurved) {
+    if (isSelf) return { x: fx, y: fy - R - 40 };
+    const dx = tx - fx, dy = ty - fy, d = Math.sqrt(dx * dx + dy * dy);
+    const ux = dx / d, uy = dy / d;
+    const sx = fx + ux * R, sy = fy + uy * R;
+    const ex = tx - ux * R, ey = ty - uy * R;
+    if (isCurved) {
+      return { x: (sx + ex) / 2 - uy * 22, y: (sy + ey) / 2 + ux * 22 };
+    }
+    return { x: (sx + ex) / 2, y: (sy + ey) / 2 - 7 };
+  }
+
+  // Unique marker IDs per graph instance
+  const markerId   = `arrow-main-${color.replace(/[^a-z0-9]/gi, '')}`;
+  const markerGray = `arrow-gray-${color.replace(/[^a-z0-9]/gi, '')}`;
+  // FIX: use a color that's visible in both light and dark mode for dead-state edges
+  const deadColor  = isDark ? '#6b7280' : '#9ca3af';
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" aria-label="Automaton graph">
+      <defs>
+        <marker id={markerId}   markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L8,3z" fill={color} />
+        </marker>
+        <marker id={markerGray} markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L8,3z" fill={deadColor} />
+        </marker>
+      </defs>
+
+      {/* Start arrow */}
+      {startState && nodes[startState] && (() => {
+        const { x, y } = nodes[startState];
+        return (
+          <g>
+            <line x1={x - R - 42} y1={y} x2={x - R - 2} y2={y}
+              stroke={color} strokeWidth="2" markerEnd={`url(#${markerId})`} />
+            <text x={x - R - 44} y={y - 7} fill={color} fontSize="9" textAnchor="middle" fontFamily="Roboto Mono">
+              start
+            </text>
+          </g>
+        );
+      })()}
+
+      {/* Edges */}
+      {edges.map((e, i) => {
+        const fn     = nodes[e.from];
+        const isDead = e.to === '∅';
+        const tn     = isDead ? null : nodes[e.to];
+        const isSelf   = e.from === e.to;
+        const isCurved = !isSelf && pairSet.has(`${e.to}→${e.from}`);
+        const edgeColor = isDead ? deadColor : color;
+        const marker    = isDead ? `url(#${markerGray})` : `url(#${markerId})`;
+        const label     = e.symbols.join(', ');
+
+        if (isDead) {
+          return (
+            <g key={i}>
+              <line x1={fn.x} y1={fn.y + R} x2={fn.x} y2={fn.y + R + 44}
+                stroke={edgeColor} strokeWidth="1.5" strokeDasharray="4,3" markerEnd={marker} />
+              <rect x={fn.x - 12} y={fn.y + R + 44} width={24} height={18} rx={3}
+                fill="none" stroke={edgeColor} strokeWidth="1.2" />
+              <text x={fn.x} y={fn.y + R + 57} textAnchor="middle" fill={edgeColor}
+                fontSize="11" fontFamily="Roboto Mono">∅</text>
+              <text x={fn.x + 3} y={fn.y + R + 31} textAnchor="middle" fill={edgeColor}
+                fontSize="11" fontFamily="Roboto Mono" fontWeight="600">{label}</text>
+            </g>
+          );
+        }
+        if (!tn) return null;
+
+        const d  = makePath(fn.x, fn.y, tn.x, tn.y, isSelf, isCurved);
+        const lp = labelPos(fn.x, fn.y, tn.x, tn.y, isSelf, isCurved);
+        return (
+          <g key={i}>
+            <path d={d} fill="none" stroke={edgeColor} strokeWidth="2" markerEnd={marker} />
+            <text x={lp.x} y={lp.y} textAnchor="middle" fill={edgeColor}
+              fontSize="12" fontWeight="600" fontFamily="Roboto Mono">
+              {label}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Nodes */}
+      {states.map(s => {
+        const { x, y }  = nodes[s];
+        const isAccept  = acceptStates?.includes(s);
+        const isStart   = s === startState;
+        const display   = s.length > 12 ? s.slice(0, 11) + '…' : s;
+        // FIX: use dark-aware colors for node stroke and text instead of hardcoded '#111827'
+        const strokeColor = isAccept ? acceptRing : (isStart ? color : (isDark ? '#4b5563' : '#d1d5db'));
+        const textColor   = isAccept ? acceptRing : (isStart ? color : nodeText);
+        return (
+          <g key={s}>
+            <circle cx={x} cy={y} r={R}
+              fill={nodeFill}
+              stroke={strokeColor}
+              strokeWidth={isAccept || isStart ? 2.5 : 1.5}
+            />
+            {/* Double ring for accept states */}
+            {isAccept && (
+              <circle cx={x} cy={y} r={R - 5} fill="none" stroke={acceptRing} strokeWidth="1.5" />
+            )}
+            <text x={x} y={y + 1} textAnchor="middle" dominantBaseline="middle"
+              fill={textColor}
+              fontSize={display.length > 7 ? 9 : 11} fontWeight="600" fontFamily="Roboto Mono">
+              {display}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+
+
+
+// ═══ GraphsTab.js ═══
+
+// ─── GRAPHS TAB ──────────────────────────────────────────────────────────────
+
+function GraphsTab({ result, nfaEdges, dfaEdges }) {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <GraphBox title="Original NFA" color="#111827">
+        <Graph
+          states={result.nfa.states}
+          transitions={nfaEdges}
+          startState={result.nfa.startState}
+          acceptStates={result.nfa.acceptStates}
+          color="#111827"
+        />
+      </GraphBox>
+      <GraphBox title="Resulting DFA" color="#111827">
+        <Graph
+          states={result.dfaStates.filter(s => s !== '∅')}
+          transitions={dfaEdges.filter(e => e.to !== '∅')}
+          startState={result.dfaStartState}
+          acceptStates={result.dfaAcceptStates}
+          color="#111827"
+        />
+      </GraphBox>
+    </div>
+  );
+}
+
+
+
+
+// ═══ TablesTab.js ═══
+
+// ─── TABLES TAB ──────────────────────────────────────────────────────────────
+
+function TablesTab({ result }) {
+  return (
+    <div className="space-y-8">
+
+      {/* DFA transition table */}
+      <div>
+        <h4 className="font-heading text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">
+          DFA Transition Table
+        </h4>
+        <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-gray-50 dark:bg-gray-800">
+              <tr>
+                <th className="px-4 py-2 text-left font-heading text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide border-b border-gray-200 dark:border-gray-700">
+                  DFA State
+                </th>
+                {result.nfa.alphabet.map(sym => (
+                  <th key={sym} className="px-4 py-2 text-left font-heading text-xs text-gray-900 dark:text-white uppercase tracking-wide border-b border-gray-200 dark:border-gray-700">
+                    {sym}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {result.dfaStates.filter(s => s !== '∅').map(s => {
+                const isStart  = s === result.dfaStartState;
+                const isAccept = result.dfaAcceptStates.includes(s);
+                return (
+                  <tr key={s} className="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                    <td className="px-4 py-2 font-mono text-gray-900 dark:text-white font-medium">
+                      {isStart  && <span className="text-gray-900 dark:text-white mr-1">→</span>}
+                      {isAccept && <span className="text-gray-700 dark:text-gray-300 mr-1">*</span>}
+                      {s}
+                    </td>
+                    {result.nfa.alphabet.map(sym => {
+                      const t  = result.dfaTransitions.find(x => x.from === s && x.symbol === sym);
+                      const to = t ? t.to : '∅';
+                      return (
+                        <td key={sym} className={`px-4 py-2 font-mono ${to === '∅' ? 'text-gray-400' : 'text-gray-700 dark:text-gray-300'}`}>
+                          {to}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="font-mono text-xs text-gray-400 mt-2">
+          → start state &nbsp; * accept state &nbsp; ∅ dead/trap state
+        </p>
+      </div>
+
+      {/* NFA transition table */}
+      <div>
+        <h4 className="font-heading text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">
+          Original NFA Transition Table
+        </h4>
+        <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-gray-50 dark:bg-gray-800">
+              <tr>
+                <th className="px-4 py-2 text-left font-heading text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide border-b border-gray-200 dark:border-gray-700">
+                  NFA State
+                </th>
+                {[...result.nfa.alphabet, 'ε'].map(sym => (
+                  <th key={sym} className="px-4 py-2 text-left font-heading text-xs text-gray-900 dark:text-white uppercase tracking-wide border-b border-gray-200 dark:border-gray-700">
+                    {sym}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {result.nfa.states.map(s => (
+                <tr key={s} className="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                  <td className="px-4 py-2 font-mono text-gray-900 dark:text-white font-medium">
+                    {s === result.nfa.startState         && <span className="mr-1">→</span>}
+                    {result.nfa.acceptStates.includes(s) && <span className="text-gray-500 dark:text-gray-400 mr-1">*</span>}
+                    {s}
+                  </td>
+                  {[...result.nfa.alphabet, 'ε'].map(sym => {
+                    const targets = result.transMap[`${s},${sym}`] || [];
+                    return (
+                      <td key={sym} className={`px-4 py-2 font-mono ${targets.length ? 'text-gray-900 dark:text-white' : 'text-gray-400'}`}>
+                        {targets.length ? `{${targets.join(',')}}` : '∅'}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+
+
+
+// ═══ StepsTab.js ═══
+
+// ─── STEPS TAB ───────────────────────────────────────────────────────────────
+
+function StepsTab({ result, openStep, setOpenStep }) {
+  return (
+    <div>
+      <p className="font-body text-sm text-gray-500 dark:text-gray-400 mb-4">
+        Starting from ε-closure(
+        <span className="font-mono text-gray-900 dark:text-white">{result.nfa.startState}</span>)
+        = <span className="font-mono text-gray-900 dark:text-white">{result.dfaStartState}</span>
+      </p>
+
+      <div className="space-y-2">
+        {result.steps.map((step, i) => (
+          <div key={i} className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+
+            {/* Step header (clickable accordion) */}
+            <button
+              onClick={() => setOpenStep(openStep === i ? -1 : i)}
+              className="w-full px-4 py-3 flex items-center gap-3 text-left bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            >
+              <span className="w-6 h-6 rounded-full bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-xs font-mono font-bold flex items-center justify-center flex-shrink-0">
+                {i + 1}
+              </span>
+              <span className="font-body text-sm text-gray-700 dark:text-gray-200 flex-1">
+                Processing&nbsp;
+                <span className="font-mono text-gray-900 dark:text-white text-xs">{step.label}</span>
+                {result.dfaAcceptStates.includes(step.label) && (
+                  <span className="ml-2 text-xs font-mono px-1.5 py-0.5 rounded bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
+                    accept
+                  </span>
+                )}
+              </span>
+              <span className="text-gray-400 text-xs">{openStep === i ? '▲' : '▼'}</span>
+            </button>
+
+            {/* Step body (expanded) */}
+            {openStep === i && (
+              <div className="px-4 py-3 bg-white dark:bg-gray-900 space-y-3">
+                <p className="font-body text-sm text-gray-600 dark:text-gray-300">
+                  NFA states in this subset:&nbsp;
+                  {step.subset.map(s => (
+                    <code key={s} className="font-mono text-xs bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-white px-1.5 py-0.5 rounded mr-1">
+                      {s}
+                    </code>
+                  ))}
+                </p>
+
+                {step.transitions.map((t, ti) => (
+                  <div key={ti} className="border-l-4 border-gray-400 dark:border-gray-600 pl-3 py-1 space-y-0.5">
+                    <p className="font-body text-sm text-gray-600 dark:text-gray-300">
+                      On <code className="font-mono text-gray-700 dark:text-gray-400">'{t.symbol}'</code>
+                      :&nbsp;move = <code className="font-mono text-xs text-gray-700 dark:text-gray-300">
+                        {'{' + (t.moved.join(',') || '') + '}'}
+                      </code>
+                    </p>
+                    <p className="font-body text-sm text-gray-600 dark:text-gray-300">
+                      ε-closure = <code className="font-mono text-xs text-gray-700 dark:text-gray-300">
+                        {t.closure.length ? `{${t.closure.join(',')}}` : '∅'}
+                      </code>
+                      &nbsp;→ DFA state <code className="font-mono text-xs font-bold text-gray-900 dark:text-white">
+                        {t.to}
+                      </code>
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+
+
+
+// ═══ ResultPanel.js ═══
+
+// ─── RESULT PANEL ────────────────────────────────────────────────────────────
+
+/**
+ * Shows the conversion output: stats bar, tab switcher, and the active tab content.
+ * Rendered only once a result exists.
+ */
+function ResultPanel({ result, nfaEdges, dfaEdges }) {
+  const [tab,      setTab]      = React.useState('graphs'); // 'graphs' | 'tables' | 'steps'
+  const [openStep, setOpenStep] = React.useState(0);
+
+  // Reset to graphs tab whenever a new result arrives
+  React.useEffect(() => { setTab('graphs'); setOpenStep(0); }, [result]);
+
+  if (!result) {
+    return (
+      <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm flex flex-col items-center justify-center h-72 text-center px-6">
+        <div className="text-5xl mb-3 opacity-20 select-none">⇒</div>
+        <h3 className="font-heading text-lg font-bold text-gray-600 dark:text-gray-300 mb-1">Ready to Convert</h3>
+        <p className="font-body text-sm text-gray-400 max-w-xs">
+          Fill in the NFA on the left and click "Convert to DFA", or try a quick example above.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+
+      {/* Stats bar */}
+      <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm px-5 py-4 flex flex-wrap gap-6">
+        {[
+          ['NFA States', result.nfa.states.length,      'text-gray-900 dark:text-white'],
+          ['DFA States', result.dfaStates.length,       'text-gray-900 dark:text-white'],
+          ['Alphabet',   result.nfa.alphabet.length,    'text-gray-900 dark:text-white'],
+          ['Accept',     result.dfaAcceptStates.length, 'text-gray-900 dark:text-white'],
+        ].map(([label, value, color]) => (
+          <div key={label} className="text-center min-w-[60px]">
+            <div className={`font-heading text-2xl font-extrabold ${color}`}>{value}</div>
+            <div className="font-body text-xs text-gray-400">{label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Tab panel */}
+      <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm overflow-hidden">
+
+        {/* Tab buttons */}
+        <div className="flex border-b border-gray-100 dark:border-gray-800">
+          {['graphs', 'tables', 'steps'].map(t => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`flex-1 py-3 text-sm font-heading font-semibold capitalize transition-colors
+                ${tab === t
+                  ? 'text-gray-900 dark:text-white border-b-2 border-gray-900 dark:border-white bg-gray-50 dark:bg-gray-800'
+                  : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'}`}>
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="p-5">
+          {tab === 'graphs' && (
+            <GraphsTab result={result} nfaEdges={nfaEdges} dfaEdges={dfaEdges} />
+          )}
+          {tab === 'tables' && (
+            <TablesTab result={result} />
+          )}
+          {tab === 'steps' && (
+            <StepsTab result={result} openStep={openStep} setOpenStep={setOpenStep} />
+          )}
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+
+
+
+// ═══ App.js ═══
+
+// ─── APP (ROOT COMPONENT) ────────────────────────────────────────────────────
+
+function App() {
+  const { useState, useEffect, useCallback } = React;
+
+  // Persist theme preference
+  const [dark, setDark] = useState(() =>
+    localStorage.getItem('theme') === 'dark' ||
+    (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  );
+
+  // NFA form fields
+  const [states,       setStates]       = useState('q0,q1,q2');
+  const [alphabet,     setAlphabet]     = useState('a,b');
+  const [startState,   setStartState]   = useState('q0');
+  const [acceptStates, setAcceptStates] = useState('q2');
+  const [transInput,   setTransInput]   = useState('q0,a,q0\nq0,b,q0\nq0,a,q1\nq1,b,q2');
+
+  // Result and error state
+  const [result, setResult] = useState(null);
+  const [error,  setError]  = useState('');
+
+  // Apply dark mode to <html>
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
+  // FIX: wrap convert in useCallback so the keydown handler always has a fresh reference
+  const convert = useCallback(() => {
+    setError('');
+    try {
+      const stateList  = states.split(',').map(s => s.trim()).filter(Boolean);
+      const alphaList  = alphabet.split(',').map(s => s.trim()).filter(Boolean);
+      const acceptList = acceptStates.split(',').map(s => s.trim()).filter(Boolean);
+      const start      = startState.trim();
+
+      if (!stateList.length) throw new Error('Enter at least one state.');
+      if (!alphaList.length)  throw new Error('Enter at least one alphabet symbol.');
+      if (!start)             throw new Error('Enter a start state.');
+      if (!stateList.includes(start))
+        throw new Error(`Start state "${start}" is not in the states list.`);
+
+      const transLines  = transInput.split('\n').map(l => l.trim()).filter(Boolean);
+      const transitions = transLines.map((line, i) => {
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length !== 3)
+          throw new Error(`Line ${i + 1}: Expected "state,symbol,state", got "${line}"`);
+        const [from, sym, to] = parts;
+        if (!stateList.includes(from)) throw new Error(`Line ${i + 1}: "${from}" is not in states.`);
+        if (!stateList.includes(to))   throw new Error(`Line ${i + 1}: "${to}" is not in states.`);
+        if (sym !== 'ε' && !alphaList.includes(sym))
+          throw new Error(`Line ${i + 1}: Symbol "${sym}" not in alphabet. Use ε for epsilon.`);
+        return [from, sym, to];
+      });
+
+      const nfa = { states: stateList, alphabet: alphaList, transitions, startState: start, acceptStates: acceptList };
+      setResult({ nfa, ...nfaToDfa(nfa) });
+      setTimeout(() => document.getElementById('result')?.scrollIntoView({ behavior: 'smooth' }), 80);
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [states, alphabet, startState, acceptStates, transInput]);
+
+  // FIX: depend on convert so the handler is never stale
+  useEffect(() => {
+    const handler = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') convert(); };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [convert]);
+
+  function loadPreset(p) {
+    setStates(p.states);
+    setAlphabet(p.alphabet);
+    setStartState(p.start);
+    setAcceptStates(p.accept);
+    setTransInput(p.transitions);
+    setResult(null);
+    setError('');
+  }
+
+  // Flatten transitions for the graph components
+  const nfaEdges = result ? result.nfa.transitions.map(([from, symbol, to]) => ({ from, symbol, to })) : [];
+  const dfaEdges = result ? result.dfaTransitions : [];
+
+  return (
+    <div className="min-h-screen font-body">
+
+      {/* ── HEADER ── */}
+      <header className="sticky top-0 z-50 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 shadow-sm">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-gray-900 flex items-center justify-center text-white text-xs font-mono font-bold select-none">
+              N→D
+            </div>
+            <h1 className="font-heading text-lg font-bold text-gray-900 dark:text-white">
+              NFA <span className="text-gray-900 dark:text-white">→</span> DFA Visualizer
+            </h1>
+          </div>
+          <button
+            onClick={() => setDark(d => !d)}
+            className="px-3 py-1.5 text-sm font-body rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+          >
+            {dark ? '☀ Light' : '☽ Dark'}
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 py-8">
+
+        {/* ── HERO ── */}
+        <div className="text-center mb-10">
+          <span className="inline-block font-mono text-xs font-semibold tracking-widest uppercase text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-3 py-1 rounded-full mb-4">
+            Subset Construction Method
+          </span>
+          <h2 className="font-heading text-4xl font-extrabold text-gray-900 dark:text-white mb-3">
+            Convert NFA to DFA
+          </h2>
+          <p className="font-body text-gray-500 dark:text-gray-400 max-w-lg mx-auto leading-relaxed">
+            Visualize how NFA states combine into DFA states step by step,
+            including ε-closure computation and transition tables.
+          </p>
+        </div>
+
+        {/* ── PRESETS ── */}
+        <div className="mb-8 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm px-5 py-4">
+          <p className="font-heading text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-3">
+            Quick Examples
+          </p>
+          {/* FIX: clean up the broken Tailwind class string on preset buttons */}
+          <div className="flex flex-wrap gap-2">
+            {PRESETS.map(p => (
+              <button key={p.name} onClick={() => loadPreset(p)}
+                className="px-3 py-1.5 text-sm font-body rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:border-gray-500 hover:bg-gray-100 dark:hover:border-gray-500 dark:hover:bg-gray-700 transition-all">
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* ── TWO COLUMN: INPUT | RESULT ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
+
+          {/* LEFT: INPUT PANEL */}
+          <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm">
+            <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800">
+              <h3 className="font-heading text-base font-bold text-gray-800 dark:text-white">
+                Define the NFA
+              </h3>
+            </div>
+            <div className="px-5 py-4 space-y-4">
+
+              <InputField label="States" hint="Comma-separated  e.g. q0,q1,q2">
+                <input value={states} onChange={e => setStates(e.target.value)} placeholder="q0,q1,q2" />
+              </InputField>
+
+              <InputField label="Alphabet" hint="e.g. a,b  — use ε for epsilon transitions">
+                <input value={alphabet} onChange={e => setAlphabet(e.target.value)} placeholder="a,b" />
+              </InputField>
+
+              <div className="grid grid-cols-2 gap-3">
+                <InputField label="Start State">
+                  <input value={startState} onChange={e => setStartState(e.target.value)} placeholder="q0" />
+                </InputField>
+                <InputField label="Accept States">
+                  <input value={acceptStates} onChange={e => setAcceptStates(e.target.value)} placeholder="q2" />
+                </InputField>
+              </div>
+
+              <InputField label="Transitions" hint="One per line: from,symbol,to">
+                <textarea rows={7} value={transInput} onChange={e => setTransInput(e.target.value)}
+                  placeholder={"q0,a,q1\nq1,b,q2\n..."} className="resize-y" />
+              </InputField>
+
+              {/* Validation error */}
+              {error && (
+                <div className="rounded-lg border border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 px-4 py-3 text-sm font-body">
+                  ⚠ {error}
+                </div>
+              )}
+
+              {/* Convert button */}
+              <button onClick={convert}
+                className="w-full py-2.5 bg-gray-900 hover:bg-gray-700 active:scale-95 text-white text-sm font-heading font-semibold rounded-lg transition-all">
+                Convert to DFA →
+              </button>
+              <p className="text-center text-xs font-mono text-gray-400">Ctrl + Enter</p>
+
+            </div>
+          </div>
+
+          {/* RIGHT: RESULT PANEL */}
+          <div id="result">
+            <ResultPanel result={result} nfaEdges={nfaEdges} dfaEdges={dfaEdges} />
+          </div>
+
+        </div>
+
+        {/* ── SUBSET CONSTRUCTION: STEP-BY-STEP GUIDE ── */}
+        <section className="mt-14">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="h-px flex-1 bg-gradient-to-r from-transparent to-gray-200 dark:to-gray-700" />
+            <h2 className="font-heading text-xl font-bold text-gray-800 dark:text-white whitespace-nowrap">
+              How Subset Construction Works
+            </h2>
+            <div className="h-px flex-1 bg-gradient-to-l from-transparent to-gray-200 dark:to-gray-700" />
+          </div>
+
+          <div className="relative">
+            <div className="absolute left-6 top-8 bottom-8 w-px bg-gray-300 dark:bg-gray-700 hidden sm:block" />
+            <div className="space-y-4">
+              {[
+                {
+                  step: '01',
+                  title: 'Identify the start state',
+                  body: "Take the NFA's start state and compute its ε-closure — all states reachable via ε-transitions alone (including itself). This set becomes the DFA's start state.",
+                  tag: 'ε-closure(q₀)',
+                },
+                {
+                  step: '02',
+                  title: 'Process each unvisited DFA state',
+                  body: "Pick any DFA state (a subset of NFA states) that hasn't been processed yet. For each symbol in the alphabet, compute where the NFA can go from any state in this subset.",
+                  tag: 'move(S, a)',
+                },
+                {
+                  step: '03',
+                  title: 'Apply ε-closure to every result',
+                  body: 'After computing move(S, a), take the ε-closure of the result. This gives you the new DFA state for that symbol. If the result is empty, it becomes the dead/trap state ∅.',
+                  tag: 'ε-closure(move(S, a))',
+                },
+                {
+                  step: '04',
+                  title: 'Add new states to the worklist',
+                  body: "If the resulting subset hasn't been seen before, add it to the list of DFA states to process. Repeat steps 2–4 until every DFA state has been fully processed.",
+                  tag: 'repeat until done',
+                },
+                {
+                  step: '05',
+                  title: 'Mark accept states',
+                  body: 'Any DFA state whose subset contains at least one NFA accept state is itself an accept state in the DFA.',
+                  tag: 'S ∩ F ≠ ∅',
+                },
+                {
+                  step: '06',
+                  title: 'Result: an equivalent DFA',
+                  body: 'The completed DFA accepts exactly the same language as the original NFA. Unreachable subsets are never generated, so the DFA is often much smaller than the theoretical 2ⁿ worst case.',
+                  tag: 'L(DFA) = L(NFA)',
+                },
+              ].map(({ step, title, body, tag }) => (
+                <div key={step} className="flex gap-5 items-start">
+                  <div className="relative z-10 flex-shrink-0 w-12 h-12 rounded-full bg-gray-900 dark:bg-white flex items-center justify-center shadow-md">
+                    <span className="font-mono text-xs font-bold text-white dark:text-gray-900">{step}</span>
+                  </div>
+                  <div className="flex-1 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm px-5 py-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="flex-1">
+                      <h3 className="font-heading text-sm font-bold text-gray-800 dark:text-white mb-1">{title}</h3>
+                      <p className="font-body text-xs text-gray-500 dark:text-gray-400 leading-relaxed">{body}</p>
+                    </div>
+                    <span className="self-start flex-shrink-0 font-mono text-xs px-2.5 py-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+                      {tag}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── THEORY REFERENCE ── */}
+        <section className="mt-14">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="h-px flex-1 bg-gradient-to-r from-transparent to-gray-200 dark:to-gray-700" />
+            <h2 className="font-heading text-xl font-bold text-gray-800 dark:text-white whitespace-nowrap">
+              Theory Reference
+            </h2>
+            <div className="h-px flex-1 bg-gradient-to-l from-transparent to-gray-200 dark:to-gray-700" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { icon: '⊂', title: 'Subset Construction',
+                text: 'Each DFA state corresponds to a subset of NFA states. The resulting DFA accepts exactly the same language as the original NFA.',
+                accent: 'border-t-2 border-gray-900 dark:border-gray-400' },
+              { icon: 'ε', title: 'ε-Closure',
+                text: 'The set of all states reachable from a given state using only ε (epsilon) transitions, including the state itself.',
+                accent: 'border-t-2 border-gray-700 dark:border-gray-500' },
+              { icon: '2ⁿ', title: 'Worst-Case Complexity',
+                text: 'An n-state NFA can produce at most 2ⁿ DFA states. In practice, unreachable subsets are skipped, so DFAs are usually smaller.',
+                accent: 'border-t-2 border-gray-500 dark:border-gray-600' },
+              { icon: '∅', title: 'Dead / Trap State',
+                text: 'The empty subset ∅ is a non-accepting trap state. Any transition into it loops there forever with no way to accept.',
+                accent: 'border-t-2 border-gray-400 dark:border-gray-700' },
+            ].map(card => (
+              <div key={card.title} className={`bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm p-5 ${card.accent}`}>
+                <div className="font-mono text-2xl text-gray-900 dark:text-white mb-3">{card.icon}</div>
+                <h3 className="font-heading text-sm font-bold text-gray-800 dark:text-white mb-1.5">{card.title}</h3>
+                <p className="font-body text-xs text-gray-500 dark:text-gray-400 leading-relaxed">{card.text}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <footer className="mt-14 mb-6 text-center font-mono text-xs text-gray-400 dark:text-gray-600">
+          NFA → DFA Visualizer &nbsp;·&nbsp; Subset Construction Method
+        </footer>
+
+      </main>
+    </div>
+  );
+}
+
+
+
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
